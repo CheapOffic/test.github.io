@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Какашки: ловля и прогулка</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101b18;color:#f4f6ef;font-family:system-ui,Arial;overflow:hidden}
+#game{display:block;width:100vw;height:100vh;background:#6b9e58;image-rendering:pixelated}
+.hud{position:fixed;top:16px;left:16px;display:flex;gap:10px;flex-wrap:wrap;pointer-events:none}
+.pill{background:#17241fe8;border:1px solid #ffffff22;border-radius:14px;padding:10px 15px;box-shadow:0 5px 20px #0003;font-weight:700}
+.pill small{display:block;color:#b6c8b8;font-size:11px;font-weight:500}
+.help{position:fixed;bottom:16px;left:16px;background:#17241fe8;border:1px solid #ffffff22;border-radius:14px;padding:12px 15px;color:#d9e6d9;font-size:13px;line-height:1.55}
+.help b{color:#fff}.toast{position:fixed;top:82px;left:50%;transform:translateX(-50%);background:#17241fe8;border:1px solid #ffffff22;border-radius:20px;padding:10px 18px;font-weight:700;opacity:0;transition:opacity .2s;pointer-events:none}
+.overlay{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#07100bcc;padding:20px}
+.panel{width:min(460px,100%);background:#182720;border:1px solid #ffffff22;border-radius:24px;padding:28px;text-align:center;box-shadow:0 20px 80px #0008}
+.panel h1{font-size:clamp(27px,6vw,42px);margin:0 0 8px}.panel p{color:#bdcbbd;line-height:1.6}
+button{border:0;border-radius:14px;background:#a5e65a;color:#152012;font-weight:900;font-size:16px;padding:14px 24px;cursor:pointer}button:hover{filter:brightness(1.08)}
+.mobile{position:fixed;bottom:20px;right:18px;display:none;gap:8px;user-select:none}
+.mobile .pad{display:grid;grid-template-columns:repeat(3,48px);grid-template-rows:repeat(2,48px);gap:5px}
+.mobile button{padding:0;background:#17241fd9;color:white;border:1px solid #ffffff33;font-size:20px;touch-action:none}
+@media(max-width:700px){.mobile{display:flex}.help{font-size:11px;max-width:210px}.pill{padding:8px 11px}}
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<div class="hud">
+ <div class="pill"><small>СОБРАНО</small><span id="score">0</span> 💩</div>
+ <div class="pill"><small>МОНЕТЫ</small><span id="coins">0</span> 🪙</div>
+ <div class="pill"><small>РАЙОН</small><span id="zone">Зелёный парк</span></div>
+</div>
+<div class="toast" id="toast">Нашёл!</div>
+<div class="help"><b>Управление</b><br>WASD / стрелки — ходить<br>Подойди к какашке, чтобы собрать<br>Найди все штуки в парке!</div>
+<div class="mobile">
+ <div class="pad">
+  <span></span><button data-key="up">▲</button><span></span>
+  <button data-key="left">◀</button><button data-key="down">▼</button><button data-key="right">▶</button>
+ </div>
+</div>
+<div class="overlay" id="start">
+ <div class="panel">
+  <h1>💩 Какашки: ловля!</h1>
+  <p>Гуляй по парку, собирай какашки и монетки. Остерегайся кустов и не стой на месте — они появляются снова!</p>
+  <button id="play">НАЧАТЬ ПРОГУЛКУ</button>
+ </div>
+</div>
+<script>
+const canvas=document.getElementById('game'),ctx=canvas.getContext('2d');
+let W=innerWidth,H=innerHeight,dpr=Math.min(devicePixelRatio||1,2);
+function resize(){W=innerWidth;H=innerHeight;canvas.width=W*dpr;canvas.height=H*dpr;canvas.style.width=W+'px';canvas.style.height=H+'px';ctx.setTransform(dpr,0,0,dpr,0,0)}
+addEventListener('resize',resize);resize();
+const world={w:2600,h:1900};
+const player={x:1300,y:950,r:16,speed:230};
+let score=0,coins=0,running=false,last=0,toastTimer=0;
+const keys={};
+const poop=[],coinItems=[],trees=[],rocks=[],flowers=[];
+function rand(a,b){return a+Math.random()*(b-a)}
+function spawnPoop(){poop.push({x:rand(80,world.w-80),y:rand(80,world.h-80),phase:rand(0,6),alive:true});}
+for(let i=0;i<55;i++)spawnPoop();
+for(let i=0;i<28;i++)coinItems.push({x:rand(70,world.w-70),y:rand(70,world.h-70),alive:true,phase:rand(0,6)});
+for(let i=0;i<95;i++)trees.push({x:rand(30,world.w-30),y:rand(30,world.h-30),r:rand(18,34)});
+for(let i=0;i<40;i++)rocks.push({x:rand(30,world.w-30),y:rand(30,world.h-30),r:rand(8,17)});
+for(let i=0;i<260;i++)flowers.push({x:rand(0,world.w),y:rand(0,world.h),c:['#f4d66b','#f5a6d2','#e8f2d8'][i%3]});
+function camera(){return{x:Math.max(0,Math.min(world.w-W,player.x-W/2)),y:Math.max(0,Math.min(world.h-H,player.y-H/2))}}
+function rounded(x,y,w,h,r){ctx.beginPath();ctx.roundRect(x,y,w,h,r)}
+function drawPoop(x,y,scale=1){ctx.save();ctx.translate(x,y);ctx.scale(scale,scale);
+ ctx.fillStyle='#49301e';ctx.beginPath();ctx.ellipse(0,8,13,5,0,0,Math.PI*2);ctx.fill();
+ ctx.fillStyle='#80512c';ctx.beginPath();ctx.moveTo(-12,7);ctx.bezierCurveTo(-17,-1,-9,-6,-5,-7);ctx.bezierCurveTo(-10,-17,1,-20,5,-12);ctx.bezierCurveTo(15,-11,17,-2,11,7);ctx.closePath();ctx.fill();
+ ctx.fillStyle='#a87542';ctx.beginPath();ctx.ellipse(-4,-8,4,3,-.5,0,Math.PI*2);ctx.fill();
+ ctx.fillStyle='#fff';ctx.beginPath();ctx.arc(-5,1,2.8,0,Math.PI*2);ctx.arc(5,1,2.8,0,Math.PI*2);ctx.fill();
+ ctx.fillStyle='#252018';ctx.beginPath();ctx.arc(-4,2,1.2,0,Math.PI*2);ctx.arc(6,2,1.2,0,Math.PI*2);ctx.fill();
+ ctx.strokeStyle='#3a2417';ctx.lineWidth=1.5;ctx.beginPath();ctx.arc(1,6,3,0,Math.PI);ctx.stroke();ctx.restore()}
+function drawTree(t){ctx.fillStyle='#466d3e';ctx.beginPath();ctx.ellipse(t.x,t.y+12,t.r*.95,t.r*.55,0,0,Math.PI*2);ctx.fill();
+ ctx.fillStyle='#2f633b';ctx.beginPath();ctx.arc(t.x,t.y,t.r,0,Math.PI*2);ctx.fill();ctx.fillStyle='#4c8b4d';ctx.beginPath();ctx.arc(t.x-t.r*.25,t.y-t.r*.25,t.r*.62,0,Math.PI*2);ctx.fill()}
+function drawPlayer(){let x=player.x,y=player.y;ctx.fillStyle='#35503a';ctx.beginPath();ctx.ellipse(x,y+13,17,7,0,0,Math.PI*2);ctx.fill();
+ ctx.fillStyle='#f1c49a';ctx.beginPath();ctx.arc(x,y-7,10,0,Math.PI*2);ctx.fill();
+ ctx.fillStyle='#2865bd';rounded(x-11,y+1,22,22,7);ctx.fill();
+ ctx.fillStyle='#1f3d72';rounded(x-10,y+18,8,8,3);rounded(x+2,y+18,8,8,3);ctx.fill();
+ ctx.fillStyle='#5a3825';ctx.beginPath();ctx.arc(x,y-11,10,Math.PI,Math.PI*2);ctx.fill();
+ ctx.fillStyle='#252525';ctx.beginPath();ctx.arc(x-3,y-7,1.5,0,Math.PI*2);ctx.arc(x+4,y-7,1.5,0,Math.PI*2);ctx.fill()}
+function draw(){
+ ctx.clearRect(0,0,W,H);const cam=camera();
+ ctx.fillStyle='#7cae63';ctx.fillRect(0,0,W,H);
+ // grass texture
+ for(let i=0;i<flowers.length;i++){let f=flowers[i],sx=f.x-cam.x,sy=f.y-cam.y;if(sx>-4&&sx<W+4&&sy>-4&&sy<H+4){ctx.fillStyle=f.c;ctx.globalAlpha=.65;ctx.fillRect(sx,sy,2,2);ctx.globalAlpha=1;}}
+ // winding paths
+ ctx.strokeStyle='#c9b68a';ctx.lineWidth=110;ctx.lineCap='round';ctx.beginPath();ctx.moveTo(80-cam.x,600-cam.y);ctx.bezierCurveTo(700-cam.x,420-cam.y,820-cam.x,1200-cam.y,1450-cam.x,900-cam.y);ctx.bezierCurveTo(1800-cam.x,550-cam.y,2050-cam.x,1200-cam.y,2520-cam.x,1000-cam.y);ctx.stroke();
+ ctx.strokeStyle='#d9c8a2';ctx.lineWidth=3;ctx.beginPath();ctx.moveTo(80-cam.x,600-cam.y);ctx.bezierCurveTo(700-cam.x,420-cam.y,820-cam.x,1200-cam.y,1450-cam.x,900-cam.y);ctx.bezierCurveTo(1800-cam.x,550-cam.y,2050-cam.x,1200-cam.y,2520-cam.x,1000-cam.y);ctx.stroke();
+ rocks.forEach(r=>{let x=r.x-cam.x,y=r.y-cam.y;if(x>-40&&x<W+40&&y>-40&&y<H+40){ctx.fillStyle='#77817a';ctx.beginPath();ctx.ellipse(x,y,r.r,r.r*.7,-.3,0,Math.PI*2);ctx.fill();ctx.fillStyle='#a3aaa2';ctx.beginPath();ctx.ellipse(x-3,y-3,r.r*.5,r.r*.25,-.3,0,Math.PI*2);ctx.fill();}});
+ coinItems.forEach(c=>{if(!c.alive)return;let x=c.x-cam.x,y=c.y-cam.y;if(x<-30||x>W+30||y<-30||y>H+30)return;let bob=Math.sin(performance.now()/350+c.phase)*3;ctx.fillStyle='#9a6b17';ctx.beginPath();ctx.arc(x,y+bob,11,0,Math.PI*2);ctx.fill();ctx.strokeStyle='#ffe17a';ctx.lineWidth=3;ctx.beginPath();ctx.arc(x,y+bob,8,0,Math.PI*2);ctx.stroke();ctx.fillStyle='#ffe17a';ctx.font='bold 12px Arial';ctx.textAlign='center';ctx.fillText('$',x,y+bob+4);});
+ poop.forEach(p=>{if(!p.alive)return;let x=p.x-cam.x,y=p.y-cam.y;if(x>-35&&x<W+35&&y>-35&&y<H+35)drawPoop(x,y,1);});
+ trees.forEach(t=>{let x=t.x-cam.x,y=t.y-cam.y;if(x>-60&&x<W+60&&y>-60&&y<H+60)drawTree({...t,x,y});});
+ drawPlayer();
+ // subtle edge
+ const grad=ctx.createRadialGradient(W/2,H/2,Math.min(W,H)*.25,W/2,H/2,Math.max(W,H)*.75);grad.addColorStop(0,'transparent');grad.addColorStop(1,'#14251a55');ctx.fillStyle=grad;ctx.fillRect(0,0,W,H);
+}
+function showToast(text){const t=document.getElementById('toast');t.textContent=text;t.style.opacity=1;toastTimer=1.5;}
+function update(dt){
+ let dx=(keys.right?1:0)-(keys.left?1:0),dy=(keys.down?1:0)-(keys.up?1:0);if(dx||dy){let len=Math.hypot(dx,dy);dx/=len;dy/=len;player.x+=dx*player.speed*dt;player.y+=dy*player.speed*dt;}
+ player.x=Math.max(20,Math.min(world.w-20,player.x));player.y=Math.max(20,Math.min(world.h-20,player.y));
+ for(const p of poop){if(p.alive&&Math.hypot(p.x-player.x,p.y-player.y)<34){p.alive=false;score++;$('score').textContent=score;showToast('💩 +1 какашка!');setTimeout(()=>{p.x=rand(80,world.w-80);p.y=rand(80,world.h-80);p.alive=true;},5000);}}
+ for(const c of coinItems){if(c.alive&&Math.hypot(c.x-player.x,c.y-player.y)<30){c.alive=false;coins+=5;$('coins').textContent=coins;showToast('🪙 +5 монет!');setTimeout(()=>{c.x=rand(70,world.w-70);c.y=rand(70,world.h-70);c.alive=true;},7000);}}
+ if(toastTimer>0){toastTimer-=dt;if(toastTimer<=0)$('toast').style.opacity=0;}
+}
+function loop(t){let dt=Math.min((t-last)/1000||0,.04);last=t;if(running)update(dt);draw();requestAnimationFrame(loop)}
+requestAnimationFrame(loop);
+function start(){running=true;$('start').style.display='none';}
+$('play').onclick=start;
+addEventListener('keydown',e=>{let map={w:'up',ArrowUp:'up',s:'down',ArrowDown:'down',a:'left',ArrowLeft:'left',d:'right',ArrowRight:'right'};if(map[e.key]){keys[map[e.key]]=true;e.preventDefault();}if(e.key==='Enter'&&!running)start();});
+addEventListener('keyup',e=>{let map={w:'up',ArrowUp:'up',s:'down',ArrowDown:'down',a:'left',ArrowLeft:'left',d:'right',ArrowRight:'right'};if(map[e.key])keys[map[e.key]]=false;});
+document.querySelectorAll('[data-key]').forEach(b=>{let k=b.dataset.key;b.addEventListener('pointerdown',e=>{e.preventDefault();keys[k]=true;b.setPointerCapture(e.pointerId)});['pointerup','pointercancel','lostpointercapture'].forEach(ev=>b.addEventListener(ev,()=>keys[k]=false));});
+</script>
+</body>
+</html>
