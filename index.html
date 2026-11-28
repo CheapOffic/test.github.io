@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Лови какашки!</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;font-family:system-ui,Segoe UI,Arial;background:#101820;color:#f6f7ee}
+canvas{display:block;width:100%;height:100%;touch-action:none}
+.hud{position:fixed;inset:14px 14px auto;display:flex;justify-content:space-between;gap:10px;pointer-events:none}
+.stat{background:#15251eea;border:1px solid #ffffff24;border-radius:15px;padding:10px 16px;box-shadow:0 5px 18px #0003;font-weight:800;font-size:clamp(14px,2.5vw,20px)}
+.stat small{display:block;font-size:10px;color:#a9c0ad;letter-spacing:1px;font-weight:700}
+.help{position:fixed;left:50%;top:14px;transform:translateX(-50%);background:#15251eea;border:1px solid #ffffff24;border-radius:14px;padding:9px 14px;color:#c8d8ca;font-size:13px;text-align:center;pointer-events:none}
+.overlay{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;padding:18px;background:#08110dbb}
+.panel{width:min(450px,100%);padding:28px;border-radius:25px;background:linear-gradient(145deg,#20372a,#14231b);border:1px solid #ffffff2a;text-align:center;box-shadow:0 22px 70px #0008}
+h1{font-size:clamp(30px,7vw,48px);line-height:1.05;margin:0 0 12px}p{color:#c1d0c2;line-height:1.55;margin:10px 0 22px}
+button{font:inherit;font-weight:900;border:0;border-radius:14px;background:#b5f45c;color:#1a2a12;padding:14px 24px;cursor:pointer;box-shadow:0 5px 0 #68972e;transition:transform .1s}
+button:active{transform:translateY(3px);box-shadow:0 2px 0 #68972e}
+.note{font-size:12px;color:#91a996;margin-top:16px}
+.mobile{position:fixed;bottom:18px;left:0;right:0;display:none;justify-content:space-between;padding:0 20px;pointer-events:none}
+.mobile button{pointer-events:auto;width:68px;height:60px;padding:0;font-size:27px;background:#15251ee8;color:#eaf4e9;border:1px solid #ffffff33;box-shadow:none;touch-action:none}
+@media(max-width:650px){.help{top:75px;font-size:11px}.mobile{display:flex}.hud{inset:12px 10px auto}.stat{padding:8px 11px}}
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<div class="hud">
+ <div class="stat"><small>СЧЁТ</small><span id="score">0</span></div>
+ <div class="stat"><small>РЕКОРД</small><span id="best">0</span></div>
+ <div class="stat"><small>ЖИЗНИ</small><span id="lives">❤️❤️❤️</span></div>
+</div>
+<div class="help">A / D или ← / → — двигай корзинку</div>
+<div class="mobile">
+ <button id="left" aria-label="Влево">◀</button>
+ <button id="right" aria-label="Вправо">▶</button>
+</div>
+<div class="overlay" id="overlay">
+ <div class="panel">
+  <h1>💩 Лови какашки!</h1>
+  <p>Двигай корзинку влево и вправо. Лови падающие какашки, набирай очки и не пропускай слишком много!</p>
+  <button id="start">НАЧАТЬ ИГРУ</button>
+  <div class="note">Управление: A / D · стрелки · кнопки на телефоне</div>
+ </div>
+</div>
+<script>
+(()=>{
+const canvas=document.getElementById('game'),ctx=canvas.getContext('2d');
+const $=id=>document.getElementById(id);
+let w=0,h=0,dpr=1,playing=false,over=false,last=0,spawnClock=0,score=0,lives=3,best=0;
+try{best=Number(localStorage.getItem('poopCatchBest')||0)}catch(e){}
+$('best').textContent=best;
+const player={x:0,y:0,width:112,height:28,speed:520};
+const drops=[],particles=[];
+const held={left:false,right:false};
+function resize(){dpr=Math.min(window.devicePixelRatio||1,2);w=innerWidth;h=innerHeight;canvas.width=Math.round(w*dpr);canvas.height=Math.round(h*dpr);ctx.setTransform(dpr,0,0,dpr,0,0);player.y=h-92;player.x=Math.max(player.width/2,Math.min(w-player.width/2,player.x||w/2));}
+window.addEventListener('resize',resize);resize();
+function roundedRect(x,y,width,height,r,fill){ctx.fillStyle=fill;ctx.beginPath();ctx.roundRect(x,y,width,height,r);ctx.fill();}
+function background(t){
+ ctx.fillStyle='#7fb765';ctx.fillRect(0,0,w,h);
+ // softly layered park background
+ for(let i=0;i<7;i++){let x=(i*193+Math.sin(t*.00025+i)*35)% (w+160)-80;let y=125+(i%3)*95;ctx.fillStyle=i%2?'#6fa75a':'#8bc773';ctx.beginPath();ctx.arc(x,y,75+(i%3)*20,0,Math.PI*2);ctx.fill();}
+ // lawn flecks
+ ctx.globalAlpha=.22;ctx.strokeStyle='#e3f4bb';ctx.lineWidth=2;
+ for(let i=0;i<100;i++){let x=(i*97+31)%w,y=(i*53+70)%(h-130);ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(x+4,y-5);ctx.stroke();}
+ ctx.globalAlpha=1;
+ // ground strip
+ ctx.fillStyle='#416e3c';ctx.fillRect(0,h-48,w,48);
+ ctx.fillStyle='#9cc979';ctx.fillRect(0,h-48,w,5);
+}
+function drawPoop(x,y,size=1){
+ ctx.save();ctx.translate(x,y);ctx.scale(size,size);
+ ctx.fillStyle='#49301e';ctx.beginPath();ctx.ellipse(0,12,18,6,0,0,Math.PI*2);ctx.fill();
+ ctx.fillStyle='#87542f';ctx.beginPath();ctx.moveTo(-16,11);ctx.bezierCurveTo(-23,1,-13,-7,-7,-8);ctx.bezierCurveTo(-13,-19,1,-23,7,-14);ctx.bezierCurveTo(20,-14,22,-3,14,11);ctx.closePath();ctx.fill();
+ ctx.fillStyle='#a87543';ctx.beginPath();ctx.ellipse(-6,-10,5,3,-.4,0,Math.PI*2);ctx.fill();
+ ctx.fillStyle='#fff';ctx.beginPath();ctx.arc(-6,2,3.4,0,Math.PI*2);ctx.arc(6,2,3.4,0,Math.PI*2);ctx.fill();
+ ctx.fillStyle='#251b13';ctx.beginPath();ctx.arc(-5,3,1.5,0,Math.PI*2);ctx.arc(7,3,1.5,0,Math.PI*2);ctx.fill();
+ ctx.strokeStyle='#3c2416';ctx.lineWidth=1.8;ctx.beginPath();ctx.arc(1,8,4,0,Math.PI);ctx.stroke();
+ ctx.restore();
+}
+function drawBasket(){
+ const x=player.x,y=player.y;
+ // basket shadow and body
+ ctx.fillStyle='#294a2d';ctx.beginPath();ctx.ellipse(x,y+25,player.width*.58,9,0,0,Math.PI*2);ctx.fill();
+ ctx.fillStyle='#d98b3d';ctx.beginPath();ctx.moveTo(x-player.width/2,y);ctx.lineTo(x+player.width/2,y);ctx.lineTo(x+player.width/2-12,y+player.height);ctx.lineTo(x-player.width/2+12,y+player.height);ctx.closePath();ctx.fill();
+ ctx.strokeStyle='#f4c16b';ctx.lineWidth=5;ctx.beginPath();ctx.moveTo(x-player.width/2-4,y);ctx.lineTo(x+player.width/2+4,y);ctx.stroke();
+ ctx.strokeStyle='#a75e28';ctx.lineWidth=3;for(let i=-2;i<=2;i++){ctx.beginPath();ctx.moveTo(x+i*18,y+4);ctx.lineTo(x+i*14,y+player.height-2);ctx.stroke();}
+ // handle
+ ctx.strokeStyle='#f4c16b';ctx.lineWidth=5;ctx.beginPath();ctx.arc(x,y+2,player.width*.32,Math.PI,Math.PI*2);ctx.stroke();
+}
+function updateHud(){$('score').textContent=score;$('lives').textContent='❤️'.repeat(lives)+'♡'.repeat(3-lives);}
+function spawn(){let size=.75+Math.random()*.35;drops.push({x:28+Math.random()*(w-56),y:-35,size,speed:190+Math.random()*80+score*2,rot:Math.random()*6});}
+function burst(x,y){for(let i=0;i<9;i++)particles.push({x,y,vx:(Math.random()-.5)*190,vy:-Math.random()*160,life:.55,age:0,size:3+Math.random()*4});}
+function startGame(){score=0;lives=3;drops.length=0;particles.length=0;spawnClock=0;playing=true;over=false;$('overlay').style.display='none';updateHud();last=performance.now();}
+function endGame(){playing=false;over=true;best=Math.max(best,score);try{localStorage.setItem('poopCatchBest',best)}catch(e){}$('best').textContent=best;$('overlay').style.display='flex';$('overlay').querySelector('h1').textContent='Игра окончена!';$('overlay').querySelector('p').textContent='Ты поймал '+score+' какашек. Попробуй ещё раз и побей рекорд!';$('start').textContent='ИГРАТЬ СНОВА';}
+$('start').addEventListener('click',startGame);
+function setKey(key,val){if(key==='a'||key==='ArrowLeft')held.left=val;if(key==='d'||key==='ArrowRight')held.right=val;}
+window.addEventListener('keydown',e=>{if(['a','d','ArrowLeft','ArrowRight','A','D'].includes(e.key)){setKey(e.key.toLowerCase()==='arrowleft'?'ArrowLeft':e.key.toLowerCase()==='arrowright'?'ArrowRight':e.key.toLowerCase(),true);e.preventDefault();}});
+window.addEventListener('keyup',e=>setKey(e.key,true===false?false:false));
+window.addEventListener('keyup',e=>{if(e.key.toLowerCase()==='a'||e.key==='ArrowLeft')held.left=false;if(e.key.toLowerCase()==='d'||e.key==='ArrowRight')held.right=false;});
+function bindTouch(id,dir){const b=$(id);b.addEventListener('pointerdown',e=>{e.preventDefault();held[dir]=true;b.setPointerCapture(e.pointerId)});['pointerup','pointercancel','lostpointercapture'].forEach(ev=>b.addEventListener(ev,()=>held[dir]=false));}
+bindTouch('left','left');bindTouch('right','right');
+function frame(now){let dt=Math.min((now-last)/1000||0,.035);last=now;
+ if(playing){
+  if(held.left)player.x-=player.speed*dt;if(held.right)player.x+=player.speed*dt;
+  player.x=Math.max(player.width/2+5,Math.min(w-player.width/2-5,player.x));
+  spawnClock+=dt;let interval=Math.max(.42,1.05-score*.012);if(spawnClock>=interval){spawnClock=0;spawn();}
+  for(let i=drops.length-1;i>=0;i--){let d=drops[i];d.y+=d.speed*dt;d.rot+=dt*1.5;
+   let catchY=player.y+8,dx=Math.abs(d.x-player.x);
+   if(d.y+13*d.size>=catchY&&d.y-13*d.size<=catchY+player.height&&dx<player.width/2+13*d.size){
+    score++;burst(d.x,d.y);drops.splice(i,1);updateHud();continue;
+   }
+   if(d.y>h+35){drops.splice(i,1);lives--;updateHud();if(lives<=0){endGame();break;}}
+  }
+  for(let i=particles.length-1;i>=0;i--){let p=particles[i];p.age+=dt;p.x+=p.vx*dt;p.y+=p.vy*dt;p.vy+=260*dt;if(p.age>=p.life)particles.splice(i,1);}
+ }
+ background(now);
+ // falling items
+ for(const d of drops){ctx.save();ctx.translate(d.x,d.y);ctx.rotate(Math.sin(d.rot)*.12);drawPoop(0,0,d.size);ctx.restore();}
+ for(const p of particles){ctx.globalAlpha=1-p.age/p.life;ctx.fillStyle='#b5f45c';ctx.beginPath();ctx.arc(p.x,p.y,p.size,0,Math.PI*2);ctx.fill();ctx.globalAlpha=1;}
+ drawBasket();
+ requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
